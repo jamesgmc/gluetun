@@ -28,6 +28,13 @@ func (l *Loop) cleanup() {
 		}
 	}
 
+	if wireguardEndpointHostname(settings) != "" {
+		err := l.fw.ClearVPNConnection(context.Background())
+		if err != nil {
+			l.logger.Error("removing WireGuard endpoint firewall rules: " + err.Error())
+		}
+	}
+
 	err = l.publicip.ClearData()
 	if err != nil {
 		l.logger.Error("clearing public IP data: " + err.Error())

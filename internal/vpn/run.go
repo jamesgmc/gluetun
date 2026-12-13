@@ -45,7 +45,8 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		case vpn.Wireguard:
 			vpnInterface = settings.Wireguard.Interface
 			vpnRunner, connection, err = setupWireguard(ctx, l.netLinker, l.fw,
-				providerConf, settings, l.ipv6SupportLevel, subLogger, l.resolver)
+				providerConf, settings, l.ipv6SupportLevel, subLogger, l.resolver,
+				l.endpointRotator)
 		default:
 			panic("vpn type not implemented: " + settings.Type)
 		}
@@ -62,13 +63,14 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				icmpAddrs: settings.PMTUD.ICMPAddresses,
 				tcpAddrs:  settings.PMTUD.TCPAddresses,
 			},
-			serverIP:       connection.IP,
-			serverName:     connection.ServerName,
-			canPortForward: connection.PortForward,
-			portForwarder:  portForwarder,
-			vpnIntf:        vpnInterface,
-			username:       settings.Provider.PortForwarding.Username,
-			password:       settings.Provider.PortForwarding.Password,
+			serverIP:         connection.IP,
+			endpointHostname: wireguardEndpointHostname(settings),
+			serverName:       connection.ServerName,
+			canPortForward:   connection.PortForward,
+			portForwarder:    portForwarder,
+			vpnIntf:          vpnInterface,
+			username:         settings.Provider.PortForwarding.Username,
+			password:         settings.Provider.PortForwarding.Password,
 		}
 
 		vpnCtx, vpnCancel := context.WithCancel(context.Background())
@@ -78,12 +80,16 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		go vpnRunner.Run(vpnCtx, waitError, tunnelReady)
 
 		if err := l.waitForError(ctx, waitError); err != nil {
+			l.recordWireguardEndpointFailure(tunnelUpData.endpointHostname,
+				tunnelUpData.serverIP, err)
 			vpnCancel()
 			l.crashed(ctx, err)
 			continue
 		}
 
-		l.backoffTime = defaultBackoffTime
+		if tunnelUpData.endpointHostname == "" {
+			l.resetBackoff()
+		}
 		l.signalOrSetStatus(constants.Running)
 
 		stayHere := true
@@ -113,6 +119,8 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 			case err := <-waitError: // unexpected error
 				l.statusManager.Lock() // prevent SetStatus from running in parallel
 
+				l.recordWireguardEndpointFailure(tunnelUpData.endpointHostname,
+					tunnelUpData.serverIP, err)
 				l.cleanup()
 				vpnCancel()
 				l.statusManager.SetStatus(constants.Crashed)

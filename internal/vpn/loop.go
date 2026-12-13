@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -47,8 +48,10 @@ type Loop struct {
 	running     chan<- models.LoopStatus
 	userTrigger bool
 	healthDone  <-chan struct{}
+	backoffMu   sync.Mutex
 	// Internal constant values
-	backoffTime time.Duration
+	backoffTime     time.Duration
+	endpointRotator *endpointRotator
 }
 
 const (
@@ -109,5 +112,6 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 		userTrigger:      true,
 		healthDone:       healthDone,
 		backoffTime:      defaultBackoffTime,
+		endpointRotator:  newEndpointRotator(),
 	}
 }

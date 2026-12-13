@@ -18,7 +18,7 @@ import (
 func setupWireguard(ctx context.Context, netlinker NetLinker,
 	fw Firewall, providerConf provider.Provider,
 	settings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel, logger wireguard.Logger,
-	resolver Resolver,
+	resolver Resolver, endpointRotator *endpointRotator,
 ) (
 	wireguarder *wireguard.Wireguard, connection models.Connection, err error,
 ) {
@@ -26,9 +26,10 @@ func setupWireguard(ctx context.Context, netlinker NetLinker,
 
 	// Resolve the endpoint hostname from settings, if set.
 	selection := &settings.Provider.ServerSelection
-	if selection.Wireguard.EndpointHostname != nil && *selection.Wireguard.EndpointHostname != "" {
-		ip, err := resolveEndpoint(ctx, resolver, *selection.Wireguard.EndpointHostname,
-			ipv6SupportLevel.IsSupported(), logger)
+	hostname := wireguardEndpointHostname(settings)
+	if hostname != "" {
+		ip, err := resolveWireguardEndpoint(ctx, resolver, hostname,
+			ipv6Internet, endpointRotator, logger)
 		if err != nil {
 			return nil, models.Connection{}, err
 		}

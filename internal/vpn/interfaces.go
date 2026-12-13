@@ -17,6 +17,7 @@ import (
 
 type Firewall interface {
 	SetVPNConnection(ctx context.Context, connection models.Connection, interfaceName string) error
+	ClearVPNConnection(ctx context.Context) error
 	SetAllowedPort(ctx context.Context, port uint16, interfaceName string) error
 	RemoveAllowedPort(ctx context.Context, port uint16) error
 	tcp.Firewall

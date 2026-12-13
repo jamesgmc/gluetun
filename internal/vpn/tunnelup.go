@@ -21,8 +21,9 @@ import (
 type tunnelUpData struct {
 	upCommand string
 	// Healthcheck
-	serverIP netip.Addr
-	pmtud    tunnelUpPMTUDData
+	serverIP         netip.Addr
+	endpointHostname string
+	pmtud            tunnelUpPMTUDData
 	// Port forwarding
 	vpnIntf        string
 	serverName     string // used for PIA
@@ -96,6 +97,7 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 			return
 		}
 		if *l.healthSettings.RestartVPN {
+			l.recordWireguardEndpointFailure(data.endpointHostname, data.serverIP, err)
 			// Note this restart call must be done in a separate goroutine
 			// from the VPN loop goroutine.
 			l.restartVPN(loopCtx, err)
@@ -103,6 +105,8 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 		l.logger.Warnf("(ignored) healthchecker start failed: %s", err)
 		l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
+	} else if *l.healthSettings.RestartVPN {
+		l.recordWireguardEndpointSuccess(data.endpointHostname, data.serverIP)
 	}
 
 	// Start collecting health errors asynchronously, since
@@ -113,7 +117,7 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 	// after being reconfigured and restarted, instead of before.
 	healthDone := make(chan struct{})
 	l.healthDone = healthDone
-	go l.collectHealthErrors(ctx, loopCtx, healthDone, healthErrCh)
+	go l.collectHealthErrors(ctx, loopCtx, healthDone, healthErrCh, data)
 
 	err = l.publicip.RunOnce(ctx)
 	if err != nil {
@@ -150,7 +154,7 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 }
 
 func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
-	done chan<- struct{}, healthErrCh <-chan error,
+	done chan<- struct{}, healthErrCh <-chan error, data tunnelUpData,
 ) {
 	defer close(done)
 	var previousHealthErr error
@@ -163,6 +167,8 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 			l.healthServer.SetError(healthErr)
 			if healthErr != nil {
 				if *l.healthSettings.RestartVPN {
+					l.recordWireguardEndpointFailure(data.endpointHostname,
+						data.serverIP, healthErr)
 					// Note this restart call must be done in a separate goroutine
 					// from the VPN loop goroutine.
 					_ = l.healthChecker.Stop()
@@ -173,6 +179,7 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 				l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 			} else if previousHealthErr != nil {
 				l.logger.Info("healthcheck passed successfully after previous failure(s)")
+				l.recordWireguardEndpointSuccess(data.endpointHostname, data.serverIP)
 			}
 			previousHealthErr = healthErr
 		}
@@ -183,6 +190,9 @@ func (l *Loop) restartVPN(ctx context.Context, healthErr error) {
 	l.logger.Warnf("restarting VPN because it failed to pass the healthcheck: %s", healthErr)
 	l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 	l.logger.Info("DO NOT OPEN AN ISSUE UNLESS YOU HAVE READ AND TRIED EVERY POSSIBLE SOLUTION")
+	if l.usesWireguardEndpointHostname() && !l.waitBeforeRetry(ctx) {
+		return
+	}
 	_, _ = l.ApplyStatus(ctx, constants.Stopped)
 	_, _ = l.ApplyStatus(ctx, constants.Running)
 }
